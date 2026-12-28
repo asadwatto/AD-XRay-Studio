@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>AD Vault — API, DEX &amp; Workflow Research</title>
+  <style>
+    :root { --bg:#000; --card:#0a0f1d; --sub:#11192e; --bdr:#1f2e4d; --cy:#00e5ff; --gn:#00e676; --gd:#ffc400; --rd:#ff5252; --tx:#eef4ff; --mu:#8b9dc3; }
+    * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,sans-serif; }
+    body { background:var(--bg); color:var(--tx); padding:12px 12px 76px; }
+    .hdr { background:var(--card); border:1px solid var(--bdr); border-radius:14px; padding:12px 14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; }
+    .card { background:var(--card); border:1px solid var(--bdr); border-radius:14px; padding:13px; margin-bottom:11px; }
+    h3 { font-size:14px; color:var(--cy); margin-bottom:6px; }
+    input, textarea, select { width:100%; background:var(--sub); color:#fff; border:1px solid var(--bdr); border-radius:10px; padding:9px 11px; font-size:12.5px; margin-top:6px; outline:none; }
+    button { border:none; border-radius:9px; padding:8px 12px; font-weight:700; font-size:11.5px; color:#fff; cursor:pointer; }
+    .b-cy { background:linear-gradient(90deg,#00b4d8,#7209b7); }
+    .b-gn { background:#00a854; }
+    .b-dk { background:#18233c; border:1px solid var(--bdr); }
+    .item { background:var(--sub); border:1px solid var(--bdr); border-radius:10px; padding:9px 11px; margin-top:8px; font-size:12px; line-height:1.5; word-break:break-all; }
+    .tag { display:inline-block; font-size:9.5px; font-weight:700; padding:2px 6px; border-radius:99px; background:rgba(0,229,255,0.14); color:var(--cy); margin-right:5px; }
+    .tag-g { background:rgba(0,230,118,0.15); color:var(--gn); }
+    .tag-r { background:rgba(255,82,82,0.16); color:var(--rd); }
+    .nav { position:fixed; bottom:0; left:0; right:0; background:#050812; border-top:1px solid var(--bdr); display:grid; grid-template-columns:repeat(4,1fr); padding:7px 6px; gap:5px; }
+    .nav button { background:transparent; color:var(--mu); padding:7px 2px; font-size:11px; }
+    .nav button.act { color:var(--gd); background:#111a30; border:1px solid var(--bdr); }
+    .tab { display:none; } .tab.act { display:block; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <b style="font-size:15px;color:var(--gd);">AD Vault</b>
+      <div style="font-size:10.5px;color:var(--mu);">APIs &bull; Bloks Routes &bull; DEX Keywords &bull; Live Firebase Sync</div>
+    </div>
+    <button class="b-dk" onclick="syncFromCloud()">&#8635; Sync</button>
+  </div>
+
+  <!-- TAB 1: 33-MIN VIDEO APIs & BLOKS -->
+  <div id="t1" class="tab act">
+    <div class="card">
+      <h3>&#128269; Search APIs &amp; Classes</h3>
+      <input id="qApi" placeholder="Search accountscenter, pando, ssl, update, fbpay..." oninput="renderApis()" />
+      <div id="apiList"></div>
+    </div>
+  </div>
+
+  <!-- TAB 2: DEX EDITOR PLUS COPY-PASTE KEYWORDS -->
+  <div id="t2" class="tab">
+    <div class="card">
+      <h3>&#128203; Dex Editor Plus Copy-Paste Keywords</h3>
+      <div id="kwList"></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: LIVE CAPTURED INSPECT DATA FROM CLOUD -->
+  <div id="t3" class="tab">
+    <div class="card">
+      <h3>&#127919; Live Captured Elements / Body / Cookies</h3>
+      <div style="font-size:11px;color:var(--mu);">Jo bhi element ya WebView body aap Inspect Mode mein click karenge, woh yahan show hogi.</div>
+      <div id="liveList"><div class="item">Tap &#8635; Sync to load captured logs from Firebase.</div></div>
+    </div>
+  </div>
+
+  <!-- TAB 4: DYNAMIC FIREBASE URL SETTING -->
+  <div id="t4" class="tab">
+    <div class="card">
+      <h3>&#9881; Dynamic Firebase Link (Change Anytime)</h3>
+      <div style="font-size:11px;color:var(--mu);">Default: https://asad-admin-8dc04-default-rtdb.firebaseio.com</div>
+      <input id="fbUrlIn" placeholder="https://your-new-db-default-rtdb.firebaseio.com" />
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button class="b-gn" style="flex:1;" onclick="saveFbUrl()">Save Firebase URL</button>
+        <button class="b-dk" onclick="resetFbUrl()">Default</button>
+      </div>
+      <div id="fbMsg" style="font-size:11.5px;color:var(--gn);margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <div class="nav">
+    <button class="act" onclick="sw(1,this)">APIs</button>
+    <button onclick="sw(2,this)">Keywords</button>
+    <button onclick="sw(3,this)">Captured</button>
+    <button onclick="sw(4,this)">Firebase</button>
+  </div>
+
+<script>
+  const DEF_FB = "https://asad-admin-8dc04-default-rtdb.firebaseio.com";
+  let FB = localStorage.getItem("ad_vault_fb") || DEF_FB;
+  document.getElementById("fbUrlIn").value = FB;
+
+  const APIS = [
+    { cat:"KEEP", name:"Accounts Center (Contact Info)", val:"https://accountscenter.meta.com/personal_info/contact_points/" },
+    { cat:"KEEP", name:"Accounts Center Home", val:"https://accountscenter.meta.com/" },
+    { cat:"KEEP", name:"Bloks Accounts Center Home", val:"com.bloks.www.fxcal.settings.FXAccountsCenterHomeScreenQuery" },
+    { cat:"KEEP", name:"WebView Accounts Center Activity", val:"com.facebook.wearable.companion.accountcenter.MwaWebViewAccountsCenterActivity" },
+    { cat:"KEEP", name:"UserSession & Cookie Store", val:"com.facebook.authlite.api.store.UserSession / UserSessionCookie" },
+    { cat:"KEEP", name:"Pando GraphQL Engine", val:"com.facebook.pando.PandoError / PandoTigonService (DO NOT DELETE)" },
+    { cat:"KEEP", name:"GraphQL Endpoints", val:"https://b-graph.facebook.com/graphql | https://genai-graph.facebook.com/graphql" },
+    { cat:"BYPASS", name:"SSL Native TLS Config", val:"com.crossapp.tigonhttp.TigonHttpClientConfig$Tls" },
+    { cat:"BYPASS", name:"SSL Java Provider", val:"com.facebook.acra.util.SSLConnectionProvider" },
+    { cat:"BYPASS", name:"Trust Manager", val:"com.facebook.acra.util.TrustEveryoneTrustManager" },
+    { cat:"BLOCK", name:"Auto-Update Implementation", val:"com.facebook.stella.updatenag.plugins.production.implementation.ProductionAppUpdaterImplementation" },
+    { cat:"BLOCK", name:"Auto-Update KillSwitch", val:"com.facebook.stella.updatenag.plugins.production.ProductionAppUpdaterKillSwitch" },
+    { cat:"BLOCK", name:"Auto-Update Service", val:"com.facebook.wearable.companion.silverstone.deviceaccesstoolkit.view.DatAppUpdateService" },
+    { cat:"BLOCK", name:"GPS / FusedLocationManager", val:"com.facebook.wearable.companion.location.helper.FusedLocationManager" },
+    { cat:"INFO", name:"Add Card / Checkout Screen", val:"com.bloks.www.payment.bloks.ecp.checkout.cds.meta_ai_agentic_checkout_screen.screen_queries" },
+    { cat:"INFO", name:"FBPay / PTT Manager", val:"com.facebook.bloks.wearable.fbpay.ptt.MwaPttManagerProvider" }
+  ];
+
+  const KWS = [
+    "FXAccountsCenterHomeScreenQuery",
+    "MwaWebViewAccountsCenterActivity",
+    "accountscenter.meta.com",
+    "ProductionAppUpdaterImplementation",
+    "ProductionAppUpdaterKillSwitch",
+    "DatAppUpdateService",
+    "TigonHttpClientConfig$Tls",
+    "SSLConnectionProvider",
+    "TrustEveryoneTrustManager",
+    "meta_ai_agentic_checkout_screen",
+    "MwaPttManagerProvider",
+    "FusedLocationManager",
+    "UserLocationManager"
+  ];
+
+  function cp(t){
+    if(window.VaultBridge) window.VaultBridge.copyText(t);
+    else { navigator.clipboard.writeText(t); alert("Copied!"); }
+  }
+  function sw(n,btn){
+    document.querySelectorAll(".tab").forEach(x=>x.classList.remove("act"));
+    document.querySelectorAll(".nav button").forEach(x=>x.classList.remove("act"));
+    document.getElementById("t"+n).classList.add("act");
+    btn.classList.add("act");
+  }
+  function renderApis(){
+    const q = (document.getElementById("qApi").value || "").toLowerCase();
+    const fl = APIS.filter(a => !q || a.name.toLowerCase().includes(q) || a.val.toLowerCase().includes(q) || a.cat.toLowerCase().includes(q));
+    document.getElementById("apiList").innerHTML = fl.map(a=>{
+      const cls = a.cat==="KEEP"?"tag tag-g":(a.cat==="BLOCK"?"tag tag-r":"tag");
+      return `<div class="item" onclick="cp('${a.val.replace(/'/g,"\'")}')"><span class="${cls}">${a.cat}</span><b>${a.name}</b><br/><span style="color:var(--mu);font-size:11px">${a.val}</span></div>`;
+    }).join("");
+  }
+  function renderKws(){
+    document.getElementById("kwList").innerHTML = KWS.map(k=>`<div class="item" style="display:flex;justify-content:space-between;align-items:center;" onclick="cp('${k}')"><span>${k}</span><button class="b-cy">Copy</button></div>`).join("");
+  }
+  function saveFbUrl(){
+    const u = document.getElementById("fbUrlIn").value.trim().replace(/\/+$/,"");
+    if(!u.startsWith("http")){ document.getElementById("fbMsg").textContent = "Valid https:// URL darj karein"; return; }
+    FB = u;
+    localStorage.setItem("ad_vault_fb", u);
+    document.getElementById("fbMsg").textContent = "Saved! " + u;
+  }
+  function resetFbUrl(){
+    FB = DEF_FB;
+    localStorage.setItem("ad_vault_fb", DEF_FB);
+    document.getElementById("fbUrlIn").value = DEF_FB;
+    document.getElementById("fbMsg").textContent = "Reset to default Firebase URL.";
+  }
+  async function syncFromCloud(){
+    const u = FB + "/ad_inspector/captured.json";
+    let raw = "";
+    try{
+      if(window.VaultBridge) raw = window.VaultBridge.httpReq("GET", u, "");
+      else raw = await (await fetch(u)).text();
+      const obj = JSON.parse(raw || "null");
+      const arr = obj ? Object.values(obj).sort((a,b)=>(b.ts||0)-(a.ts||0)) : [];
+      document.getElementById("liveList").innerHTML = arr.length ? arr.slice(0,40).map(x=>`
+        <div class="item" onclick="cp(${JSON.stringify(x.body || x.url || x.text || "")})">
+          <span class="tag">${x.kind || "UI"}</span><b>${x.title || x.cls || "Element"}</b><br/>
+          <span style="color:var(--mu);font-size:10.5px">${(x.body || x.text || x.url || "").toString().slice(0,260)}</span>
+        </div>`).join("") : '<div class="item">No captured items yet. Use Inspect button in app!</div>';
+    }catch(e){
+      document.getElementById("liveList").innerHTML = '<div class="item">Could not connect to ' + FB + '</div>';
+    }
+  }
+  renderApis();
+  renderKws();
+</script>
+</body>
+</html>
