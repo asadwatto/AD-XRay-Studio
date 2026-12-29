@@ -1,0 +1,230 @@
+name: Build AD X-Ray Studio V3 (Admin + AD Vault + Original APK Auto-Injector)
+
+on:
+  push:
+    branches: [ "*" ]
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  build-xray-v3:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      RUN_NO: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Auto-Extract Highest Version AD X-Ray Bundle ZIP
+        run: |
+          python3 - << 'EOF'
+          import os, re, glob, zipfile
+
+          def ver_key(fn):
+              m = re.search(r'[vV](\d+)', fn)
+              return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
+
+          for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
+              try:
+                  with zipfile.ZipFile(zp, "r") as zf:
+                      if any("inspector_src/com/ad/xray/AdInspectorEngine.java" in n for n in zf.namelist()):
+                          print("Extracting newest X-Ray Bundle ZIP:", zp)
+                          zf.extractall(".")
+                          break
+              except Exception as e:
+                  print("Skip zip:", zp, e)
+
+          for req_path in (
+              "admin_app_src/AndroidManifest.xml",
+              "vault_app_src/AndroidManifest.xml",
+              "inspector_src/com/ad/xray/AdInspectorEngine.java",
+          ):
+              if not os.path.exists(req_path):
+                  raise SystemExit(f"ERROR: Missing {req_path}! Upload AD_XRay_V3_SINGLE_UPLOAD_BUNDLE.zip to repo root.")
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Pillow Safely
+        run: |
+          python3 -m pip install --quiet Pillow --break-system-packages 2>/dev/null \
+            || python3 -m pip install --quiet Pillow 2>/dev/null \
+            || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+
+      - name: Find Original APK in Repo or GitHub Releases (Full APK or Split Parts)
+        run: |
+          python3 - << 'EOF'
+          import os, re, shutil, zipfile, subprocess
+
+          repo = os.environ["REPO"]
+          in_dir = "/tmp/orig_search"
+          out_base = "/tmp/original_base.apk"
+          os.makedirs(in_dir, exist_ok=True)
+
+          def try_find_apk(d):
+              if not os.path.isdir(d):
+                  return False
+              entries = [os.path.join(d, f) for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
+              parts = sorted(
+                  [p for p in entries if "part" in os.path.basename(p).lower() and not p.lower().endswith(".zip")],
+                  key=lambda x: [int(c) if c.isdigit() else c.lower() for c in re.split(r'(\d+)', os.path.basename(x))]
+              )
+              if len(parts) >= 2:
+                  print("Joining split APK parts:", [os.path.basename(x) for x in parts])
+                  with open(out_base, "wb") as out_f:
+                      for p in parts:
+                          with open(p, "rb") as pf:
+                              shutil.copyfileobj(pf, out_f)
+                  if os.path.getsize(out_base) > 5_000_000 and zipfile.is_zipfile(out_base):
+                      return True
+
+              ignore_names = {
+                  "ad_xray_admin.apk",
+                  "ad_vault.apk",
+                  "original_app_xray_direct_signed.apk",
+                  "original_app_xray_cloned_signed.apk",
+              }
+              apks = sorted(
+                  [
+                      a for a in entries
+                      if a.lower().endswith(".apk")
+                      and os.path.getsize(a) > 5_000_000
+                      and os.path.basename(a).lower() not in ignore_names
+                      and "part" not in os.path.basename(a).lower()
+                  ],
+                  key=lambda x: os.path.getsize(x),
+                  reverse=True,
+              )
+              if apks and zipfile.is_zipfile(apks[0]):
+                  print("Found Original APK:", os.path.basename(apks[0]), os.path.getsize(apks[0]), "bytes")
+                  shutil.copy2(apks[0], out_base)
+                  return True
+              return False
+
+          found = try_find_apk("apk") or try_find_apk(".")
+
+          if not found:
+              try:
+                  tags = subprocess.check_output(
+                      ["gh", "release", "list", "--repo", repo, "--limit", "30", "--json", "tagName", "-q", ".[].tagName"],
+                      text=True,
+                  ).splitlines()
+              except Exception:
+                  tags = []
+              print("Available Release Tags:", tags)
+              for tag in [t.strip() for t in tags if t.strip() and t.strip() != "xray-latest"]:
+                  tdir = os.path.join(in_dir, tag)
+                  os.makedirs(tdir, exist_ok=True)
+                  subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--dir", tdir, "--clobber"], check=False)
+                  if try_find_apk(tdir):
+                      found = True
+                      break
+                  shutil.rmtree(tdir, ignore_errors=True)
+
+          if found:
+              print("READY Original APK ->", out_base, os.path.getsize(out_base), "bytes")
+          else:
+              print("INFO: Abhi Releases mein Original APK upload nahi hui; AD_XRay_Admin.apk aur AD_Vault.apk build honge.")
+          EOF
+
+      - name: Compile AD_XRay_Admin.apk, AD_Vault.apk & Inject Original APK
+        run: |
+          set -e
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          BT=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+
+          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/ins_b
+          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/ins_b/cls /tmp/ins_b/dex
+
+          keytool -genkey -v -keystore /tmp/xray.jks -storepass android \
+            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=ADXRay, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
+
+          if [ -f "/tmp/original_base.apk" ]; then
+            python3 scripts/dex_deep_scanner.py \
+              "/tmp/original_base.apk" \
+              "/tmp/final_out/Original_APK_Extracted_APIs.json" \
+              "vault_app_src/assets/extracted_report.js"
+          fi
+
+          # 1. Build Signed AD_XRay_Admin.apk
+          "$BT/aapt2" compile --dir admin_app_src/res -o /tmp/adm_b/res.zip
+          "$BT/aapt2" link -I "$ANDROID_JAR" \
+            --manifest admin_app_src/AndroidManifest.xml \
+            -A admin_app_src/assets \
+            /tmp/adm_b/res.zip \
+            -o /tmp/adm_b/unaligned.apk
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
+            -d /tmp/adm_b/cls admin_app_src/src/com/asad/xray/admin/MainActivity.java
+          "$BT/d8" --lib "$ANDROID_JAR" --min-api 21 --output /tmp/adm_b/dex /tmp/adm_b/cls/com/asad/xray/admin/*.class
+          (cd /tmp/adm_b/dex && zip -0 /tmp/adm_b/unaligned.apk classes.dex)
+          "$BT/zipalign" -f -p 4 /tmp/adm_b/unaligned.apk /tmp/adm_b/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android \
+            --out /tmp/final_out/AD_XRay_Admin.apk /tmp/adm_b/aligned.apk
+          cp Admin_Panel/AD_XRay_Admin.html /tmp/final_out/AD_XRay_Admin.html
+
+          # 2. Build Signed AD_Vault.apk
+          "$BT/aapt2" compile --dir vault_app_src/res -o /tmp/vlt_b/res.zip
+          "$BT/aapt2" link -I "$ANDROID_JAR" \
+            --manifest vault_app_src/AndroidManifest.xml \
+            -A vault_app_src/assets \
+            /tmp/vlt_b/res.zip \
+            -o /tmp/vlt_b/unaligned.apk
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
+            -d /tmp/vlt_b/cls vault_app_src/src/com/asad/xray/vault/MainActivity.java
+          "$BT/d8" --lib "$ANDROID_JAR" --min-api 21 --output /tmp/vlt_b/dex /tmp/vlt_b/cls/com/asad/xray/vault/*.class
+          (cd /tmp/vlt_b/dex && zip -0 /tmp/vlt_b/unaligned.apk classes.dex)
+          "$BT/zipalign" -f -p 4 /tmp/vlt_b/unaligned.apk /tmp/vlt_b/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android \
+            --out /tmp/final_out/AD_Vault.apk /tmp/vlt_b/aligned.apk
+
+          # 3. Compile Injectable X-Ray DEX & Inject into Original APK (if uploaded)
+          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
+            -d /tmp/ins_b/cls inspector_src/com/ad/xray/*.java
+          "$BT/d8" --lib "$ANDROID_JAR" --min-api 21 --output /tmp/ins_b/dex /tmp/ins_b/cls/com/ad/xray/*.class
+          cp /tmp/ins_b/dex/classes.dex /tmp/final_out/AD_XRay_Injectable_classes.dex
+
+          if [ -f "/tmp/original_base.apk" ] && [ -f "scripts/inject_xray_apk.py" ]; then
+            python3 scripts/inject_xray_apk.py \
+              "/tmp/original_base.apk" \
+              "/tmp/ins_b/dex/classes.dex" \
+              "/tmp/final_out" \
+              "$BT" \
+              "/tmp/xray.jks"
+          fi
+
+      - name: Upload All Built APKs as GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AD-XRay-Suite-V3-APKs
+          path: /tmp/final_out/*
+
+      - name: Publish Signed APKs to GitHub Release (xray-latest)
+        run: |
+          TAG="xray-latest"
+          gh release delete "$TAG" --repo "$REPO" --yes 2>/dev/null || true
+          git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && git push origin ":refs/tags/$TAG" 2>/dev/null || true
+
+          if [ -f "/tmp/final_out/Original_App_XRay_Direct_Signed.apk" ]; then
+            NOTES="### AD X-Ray Studio V3 — Complete Injected Release
+          - **Original App (Direct Injected)**: \`Original_App_XRay_Direct_Signed.apk\`
+          - **Original App (Side-by-Side Clone)**: \`Original_App_XRay_Cloned_Signed.apk\`
+          - **Remote Admin Panel**: \`AD_XRay_Admin.apk\` & \`AD_XRay_Admin.html\` (Pass: \`Asad1234@\`)
+          - **Research & Extracted APIs Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
+          else
+            NOTES="### AD_XRay_Admin.apk & AD_Vault.apk Ready!
+          - Apni **Original \`.apk\`** ko inject karne ke liye **Releases -> Create a new release** mein tag \`original\` rakh kar apni \`.apk\` upload karein — upload hote hi workflow khud chalega aur injected APK yahan de dega!"
+          fi
+
+          gh release create "$TAG" --repo "$REPO" --title "AD X-Ray Studio V3 (Build #${RUN_NO})" --notes "$NOTES" || true
+          gh release upload "$TAG" /tmp/final_out/* --repo "$REPO" --clobber || true
