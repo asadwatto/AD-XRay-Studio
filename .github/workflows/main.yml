@@ -1,4 +1,4 @@
-name: Build AD X-Ray V9 (Clean Repo + Preserve All Releases + HTTP Toolkit SSL Unpin)
+name: Build AD Workflow & X-Ray Studio V10 (Zero-Crash APKs + 5-Step WebApp + Windows EXE)
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   actions: write
 
 jobs:
-  prepare-v9-and-clean-repo:
+  prepare-v10-release:
     runs-on: ubuntu-latest
     outputs:
       release_tag: ${{ steps.prep.outputs.release_tag }}
@@ -19,7 +19,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Auto-Delete Old Extra Repo Files (Keeps Only Latest Bundle & Preserves Past Releases)
+      - name: Auto-Clean Old Repo Clutter & Create V10 Release
         id: prep
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,79 +48,62 @@ jobs:
 
           python3 - << 'EOF'
           import os, re, glob, shutil, zipfile, subprocess
-
           def ver_key(fn):
               m = re.search(r'[vV](\d+)', fn)
               return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
 
           all_zips = sorted(glob.glob("*.zip"), key=ver_key, reverse=True)
-          valid_zips = []
+          valid = []
           for zp in all_zips:
               try:
                   with zipfile.ZipFile(zp, "r") as zf:
                       if any("scripts/inject_xray_apk.py" in n for n in zf.namelist()):
-                          valid_zips.append(zp)
+                          valid.append(zp)
               except Exception:
                   pass
-
-          removed = []
-          if valid_zips:
-              newest_zip = valid_zips[0]
-              print("Keeping newest bundle ZIP:", newest_zip)
+          if valid:
+              keep = valid[0]
               for zp in all_zips:
-                  if zp != newest_zip:
+                  if zp != keep:
                       subprocess.run(["git", "rm", "-f", "--ignore-unmatch", zp], check=False)
                       if os.path.exists(zp): os.remove(zp)
-                      removed.append(zp)
-
-              old_loose = [
-                  "Admin_Panel", "admin_app_src", "configs", "inspector_src",
-                  "inspect_app_src", "pc_studio", "pc_xray_studio", "scripts",
-                  "vault_app_src", "unpin_only_src", "httptoolkit_src",
-                  "WORKFLOW_BACKUP_COPY_PASTE.yml", "build_xray_suite.yml",
-                  ".github/workflows/build_xray_suite.yml"
-              ]
-              for item in old_loose:
-                  if os.path.exists(item):
-                      subprocess.run(["git", "rm", "-rf", "--ignore-unmatch", item], check=False)
-                      shutil.rmtree(item, ignore_errors=True) if os.path.isdir(item) else (os.remove(item) if os.path.exists(item) else None)
-                      removed.append(item)
-
-          if removed:
-              print("Auto-cleaned old repo clutter:", removed)
+              for d in ["Admin_Panel", "admin_app_src", "configs", "inspector_src", "inspect_app_src", "pc_studio", "pc_xray_studio", "scripts", "vault_app_src", "unpin_only_src", "httptoolkit_src", "WORKFLOW_BACKUP_COPY_PASTE.yml"]:
+                  if os.path.exists(d):
+                      subprocess.run(["git", "rm", "-rf", "--ignore-unmatch", d], check=False)
+                      shutil.rmtree(d, ignore_errors=True) if os.path.isdir(d) else os.remove(d)
           EOF
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ! git diff --cached --quiet; then
-            git commit -m "chore: auto-remove old extra bundle files (preserving releases) [skip ci]"
+            git commit -m "chore: keep only latest V10 bundle (preserving all releases) [skip ci]"
             git push origin "HEAD:${BRANCH}" || true
           fi
 
           CUR_SHA=$(git rev-parse HEAD)
-          TAG="xray-v9-build-${RUN_NO}"
-          NOTES="### AD X-Ray V9 — Clean Repo + Binary DEX SSL Unpinning for HTTP Toolkit (Build #${RUN_NO})
-          - **Pure Clean SSL-Unpinned Clone (For External HTTP Toolkit)**: \`Original_App_Pure_Unpinned_HTTPToolkit_Clone.apk\`
-          - **Pure Clean SSL-Unpinned Direct**: \`Original_App_Pure_Unpinned_HTTPToolkit_Direct.apk\`
-          - **Built-In HTTP Toolkit Live Edition**: \`Original_App_BuiltIn_HTTPToolkit_Live.apk\`
-          - **Admin & Vault**: \`AD_XRay_Admin.apk\` & \`AD_Vault.apk\`"
+          TAG="xray-v10-build-${RUN_NO}"
+          NOTES="### AD Workflow & X-Ray Studio V10 — Zero-Crash APKs + 5-Step Web App + Windows .EXE (Build #${RUN_NO})
+          - **Zero-Crash Pure SSL-Unpinned Clone & Direct**: \`Original_App_Pure_Unpinned_HTTPToolkit_Clone.apk\` & \`Original_App_Pure_Unpinned_HTTPToolkit_Direct.apk\`
+          - **Zero-Crash Built-In HTK Live**: \`Original_App_BuiltIn_HTTPToolkit_Live.apk\`
+          - **5-Step Account Workflow Web App**: \`AD_Workflow_V10_Admin.apk\` & \`AD_Workflow_WebApp_V10.html\`
+          - **Windows Desktop EXE + Local .BAT Web App**: \`AD_Workflow_Studio_V10_PC.exe\` & \`AD_Workflow_WebApp_V10_PC_BAT.zip\`"
 
-          gh release create "$TAG" --repo "$REPO" --target "$CUR_SHA" --title "AD X-Ray V9 — HTTP Toolkit SSL Unpin Suite (Build #${RUN_NO})" --notes "$NOTES"
+          gh release create "$TAG" --repo "$REPO" --target "$CUR_SHA" --title "AD Workflow & X-Ray V10 Suite (Build #${RUN_NO})" --notes "$NOTES"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
 
-  build-android-v9:
-    needs: [prepare-v9-and-clean-repo]
+  build-android-v10:
+    needs: [prepare-v10-release]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ needs.prepare-v9-and-clean-repo.outputs.release_tag }}
+      RELEASE_TAG: ${{ needs.prepare-v10-release.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
 
-      - name: Extract Latest AD X-Ray Bundle ZIP
+      - name: Extract Latest V10 Bundle ZIP
         run: |
           python3 - << 'EOF'
           import os, re, glob, zipfile
@@ -130,14 +113,14 @@ jobs:
           for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
               try:
                   with zipfile.ZipFile(zp, "r") as zf:
-                      if any("scripts/dex_binary_ssl_unpinner.py" in n for n in zf.namelist()):
-                          print("Extracting V9 Bundle:", zp)
+                      if any("scripts/inject_xray_apk.py" in n for n in zf.namelist()):
+                          print("Extracting V10 Bundle:", zp)
                           zf.extractall(".")
                           break
               except Exception:
                   pass
-          if not os.path.exists("scripts/dex_binary_ssl_unpinner.py"):
-              raise SystemExit("ERROR: Upload AD_XRay_V9_HTTP_TOOLKIT_CLEAN_BUNDLE.zip to repo root!")
+          if not os.path.exists("scripts/inject_xray_apk.py"):
+              raise SystemExit("ERROR: Upload AD_XRay_V10_ZERO_CRASH_SUITE.zip to repo root!")
           EOF
 
       - uses: actions/setup-java@v4
@@ -175,7 +158,7 @@ jobs:
                   if os.path.getsize(out_base) > 5_000_000 and zipfile.is_zipfile(out_base): return True
 
               ignore = {
-                  "ad_xray_admin.apk", "ad_studio_v6_app.apk", "ad_vault.apk",
+                  "ad_xray_admin.apk", "ad_workflow_v10_admin.apk", "ad_studio_v6_app.apk", "ad_vault.apk",
                   "inspect_mode_android.apk", "original_app_xray_direct_signed.apk",
                   "original_app_xray_cloned_signed.apk",
                   "original_app_pure_unpinned_httptoolkit_clone.apk",
@@ -207,7 +190,7 @@ jobs:
                   shutil.rmtree(tdir, ignore_errors=True)
           EOF
 
-      - name: Compile Pure Unpin DEX, BuiltIn HTK DEX & Patch Original APK
+      - name: Build Zero-Crash V10 Android APKs & Upload to Release
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -219,7 +202,7 @@ jobs:
 
           keytool -genkey -v -keystore /tmp/xray.jks -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=ADXRayV9, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
+            -dname "CN=ADXRayV10, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
 
           if [ -f "/tmp/original_base.apk" ]; then
             export ADXRAY_EXTRACTED_JSON="/tmp/final_out/Original_APK_Extracted_APIs.json"
@@ -232,8 +215,8 @@ jobs:
           "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/adm_b/dex /tmp/adm_b/cls/com/asad/xray/admin/*.class
           (cd /tmp/adm_b/dex && zip -0 /tmp/adm_b/unaligned.apk classes.dex)
           "$BT/zipalign" -f -p 4 /tmp/adm_b/unaligned.apk /tmp/adm_b/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_XRay_Admin.apk /tmp/adm_b/aligned.apk
-          cp Admin_Panel/AD_XRay_Admin.html /tmp/final_out/AD_XRay_Admin.html
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_Workflow_V10_Admin.apk /tmp/adm_b/aligned.apk
+          cp Admin_Panel/AD_XRay_Admin.html /tmp/final_out/AD_Workflow_WebApp_V10.html
 
           "$BT/aapt2" compile --dir vault_app_src/res -o /tmp/vlt_b/res.zip
           "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest vault_app_src/AndroidManifest.xml -A vault_app_src/assets /tmp/vlt_b/res.zip -o /tmp/vlt_b/unaligned.apk
@@ -261,3 +244,72 @@ jobs:
 
           rm -f /tmp/final_out/*.idsig
           gh release upload "$RELEASE_TAG" /tmp/final_out/* --repo "$REPO" --clobber
+
+  build-windows-exe-v10:
+    needs: [prepare-v10-release]
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ needs.prepare-v10-release.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Compile Windows AD_Workflow_Studio_V10_PC.exe & Local WebApp .BAT ZIP
+        shell: python
+        run: |
+          import os, re, sys, time, glob, zipfile, subprocess
+
+          def ver_key(fn):
+              m = re.search(r'[vV](\d+)', fn)
+              return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
+
+          for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
+              try:
+                  with zipfile.ZipFile(zp, "r") as zf:
+                      if any("pc_xray_studio/ad_xray_pc.py" in n for n in zf.namelist()):
+                          zf.extractall(".")
+                          break
+              except Exception:
+                  pass
+
+          subprocess.run([sys.executable, "-m", "pip", "install", "pywebview", "pyinstaller"], check=True)
+          pc_dir = os.path.abspath("pc_xray_studio")
+
+          cmd = [
+              sys.executable, "-m", "PyInstaller",
+              "--noconfirm", "--onefile", "--windowed",
+              "--name", "AD_Workflow_Studio_V10_PC",
+              "--icon", "app_icon.ico",
+              "--add-data", "xray_ui.html;.",
+              "ad_xray_pc.py",
+          ]
+          res = subprocess.run(cmd, cwd=pc_dir, capture_output=True, text=True)
+          if res.returncode != 0:
+              print(res.stdout[-3000:], res.stderr[-3000:])
+              raise RuntimeError("PyInstaller failed")
+
+          exe_path = os.path.join(pc_dir, "dist", "AD_Workflow_Studio_V10_PC.exe")
+          bat_zip = os.path.join(pc_dir, "dist", "AD_Workflow_WebApp_V10_PC_BAT.zip")
+          with zipfile.ZipFile(bat_zip, "w", zipfile.ZIP_DEFLATED) as wz:
+              wz.write(exe_path, "AD_Workflow_Studio_V10_PC.exe")
+              wz.write(os.path.join(pc_dir, "START_WORKFLOW_WEBAPP_V10.bat"), "START_WORKFLOW_WEBAPP_V10.bat")
+              wz.write(os.path.join(pc_dir, "START_SILENT_NO_CMD.vbs"), "START_SILENT_NO_CMD.vbs")
+              wz.write(os.path.join(pc_dir, "OPEN_DIRECT_IN_CHROME.html"), "OPEN_DIRECT_IN_CHROME.html")
+              wz.write(os.path.join(pc_dir, "ad_xray_pc.py"), "ad_xray_pc.py")
+              wz.write(os.path.join(pc_dir, "xray_ui.html"), "xray_ui.html")
+
+          repo = os.environ["REPO"]
+          tag = os.environ["RELEASE_TAG"]
+          for fpath in (exe_path, bat_zip):
+              for attempt in range(1, 4):
+                  up = subprocess.run(["gh", "release", "upload", tag, fpath, "--clobber", "--repo", repo], capture_output=True, text=True)
+                  if up.returncode == 0:
+                      break
+                  time.sleep(3 * attempt)
