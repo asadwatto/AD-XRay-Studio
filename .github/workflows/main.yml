@@ -1,4 +1,4 @@
-name: Build AD X-Ray V8 (Deep Smali SSL Unpin for HTTP Toolkit + BuiltIn HTK Live)
+name: Build AD X-Ray V9 (Clean Repo + Preserve All Releases + HTTP Toolkit SSL Unpin)
 
 on:
   push:
@@ -10,20 +10,22 @@ permissions:
   actions: write
 
 jobs:
-  prepare-xray-v8-release:
+  prepare-v9-and-clean-repo:
     runs-on: ubuntu-latest
     outputs:
       release_tag: ${{ steps.prep.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Cleanup Old Artifact Quota & Create Permanent V8 Release
+      - name: Auto-Delete Old Extra Repo Files (Keeps Only Latest Bundle & Preserves Past Releases)
         id: prep
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           RUN_NO: ${{ github.run_number }}
-          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -e
           python3 - << 'EOF'
@@ -44,45 +46,98 @@ jobs:
               pass
           EOF
 
-          TAG="xray-v8-build-${RUN_NO}"
-          NOTES="### AD X-Ray V8 — Deep Smali SSL Unpinning for HTTP Toolkit (Build #${RUN_NO})
+          python3 - << 'EOF'
+          import os, re, glob, shutil, zipfile, subprocess
+
+          def ver_key(fn):
+              m = re.search(r'[vV](\d+)', fn)
+              return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
+
+          all_zips = sorted(glob.glob("*.zip"), key=ver_key, reverse=True)
+          valid_zips = []
+          for zp in all_zips:
+              try:
+                  with zipfile.ZipFile(zp, "r") as zf:
+                      if any("scripts/inject_xray_apk.py" in n for n in zf.namelist()):
+                          valid_zips.append(zp)
+              except Exception:
+                  pass
+
+          removed = []
+          if valid_zips:
+              newest_zip = valid_zips[0]
+              print("Keeping newest bundle ZIP:", newest_zip)
+              for zp in all_zips:
+                  if zp != newest_zip:
+                      subprocess.run(["git", "rm", "-f", "--ignore-unmatch", zp], check=False)
+                      if os.path.exists(zp): os.remove(zp)
+                      removed.append(zp)
+
+              old_loose = [
+                  "Admin_Panel", "admin_app_src", "configs", "inspector_src",
+                  "inspect_app_src", "pc_studio", "pc_xray_studio", "scripts",
+                  "vault_app_src", "unpin_only_src", "httptoolkit_src",
+                  "WORKFLOW_BACKUP_COPY_PASTE.yml", "build_xray_suite.yml",
+                  ".github/workflows/build_xray_suite.yml"
+              ]
+              for item in old_loose:
+                  if os.path.exists(item):
+                      subprocess.run(["git", "rm", "-rf", "--ignore-unmatch", item], check=False)
+                      shutil.rmtree(item, ignore_errors=True) if os.path.isdir(item) else (os.remove(item) if os.path.exists(item) else None)
+                      removed.append(item)
+
+          if removed:
+              print("Auto-cleaned old repo clutter:", removed)
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: auto-remove old extra bundle files (preserving releases) [skip ci]"
+            git push origin "HEAD:${BRANCH}" || true
+          fi
+
+          CUR_SHA=$(git rev-parse HEAD)
+          TAG="xray-v9-build-${RUN_NO}"
+          NOTES="### AD X-Ray V9 — Clean Repo + Binary DEX SSL Unpinning for HTTP Toolkit (Build #${RUN_NO})
           - **Pure Clean SSL-Unpinned Clone (For External HTTP Toolkit)**: \`Original_App_Pure_Unpinned_HTTPToolkit_Clone.apk\`
           - **Pure Clean SSL-Unpinned Direct**: \`Original_App_Pure_Unpinned_HTTPToolkit_Direct.apk\`
           - **Built-In HTTP Toolkit Live Edition**: \`Original_App_BuiltIn_HTTPToolkit_Live.apk\`
-          - **Admin & Vault V8**: \`AD_XRay_Admin.apk\` & \`AD_Vault.apk\`"
+          - **Admin & Vault**: \`AD_XRay_Admin.apk\` & \`AD_Vault.apk\`"
 
-          gh release create "$TAG" --repo "$REPO" --target "$SHA" --title "AD X-Ray V8 — HTTP Toolkit SSL Unpin Suite (Build #${RUN_NO})" --notes "$NOTES"
+          gh release create "$TAG" --repo "$REPO" --target "$CUR_SHA" --title "AD X-Ray V9 — HTTP Toolkit SSL Unpin Suite (Build #${RUN_NO})" --notes "$NOTES"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
 
-  build-android-v8:
-    needs: [prepare-xray-v8-release]
+  build-android-v9:
+    needs: [prepare-v9-and-clean-repo]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ needs.prepare-xray-v8-release.outputs.release_tag }}
+      RELEASE_TAG: ${{ needs.prepare-v9-and-clean-repo.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
-      - name: Auto-Extract Highest Version V8 Bundle ZIP
+      - name: Extract Latest AD X-Ray Bundle ZIP
         run: |
           python3 - << 'EOF'
           import os, re, glob, zipfile
           def ver_key(fn):
-              is_v8 = 1 if "v8" in fn.lower() else 0
               m = re.search(r'[vV](\d+)', fn)
-              return (int(m.group(1)) if m else 0, is_v8, os.path.getmtime(fn))
+              return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
           for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
               try:
                   with zipfile.ZipFile(zp, "r") as zf:
-                      if any("scripts/smali_ssl_unpinner.py" in n for n in zf.namelist()):
-                          print("Extracting V8 Bundle:", zp)
+                      if any("scripts/dex_binary_ssl_unpinner.py" in n for n in zf.namelist()):
+                          print("Extracting V9 Bundle:", zp)
                           zf.extractall(".")
                           break
               except Exception:
                   pass
-          if not os.path.exists("scripts/smali_ssl_unpinner.py"):
-              raise SystemExit("ERROR: Upload AD_XRay_V8_HTTP_TOOLKIT_UNPIN_BUNDLE.zip to repo root!")
+          if not os.path.exists("scripts/dex_binary_ssl_unpinner.py"):
+              raise SystemExit("ERROR: Upload AD_XRay_V9_HTTP_TOOLKIT_CLEAN_BUNDLE.zip to repo root!")
           EOF
 
       - uses: actions/setup-java@v4
@@ -90,15 +145,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Download Baksmali/Smali 2.5.2 & Install Pillow
+      - name: Install Pillow Safely
         run: |
           python3 -m pip install --quiet Pillow --break-system-packages 2>/dev/null \
             || python3 -m pip install --quiet Pillow 2>/dev/null \
             || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
-          curl -sL "https://repo1.maven.org/maven2/org/smali/baksmali/2.5.2/baksmali-2.5.2.jar" -o /tmp/baksmali.jar
-          curl -sL "https://repo1.maven.org/maven2/org/smali/smali/2.5.2/smali-2.5.2.jar" -o /tmp/smali.jar
 
-      - name: Find Original APK in Repo or Releases History
+      - name: Find Original APK in Past Releases
         run: |
           python3 - << 'EOF'
           import os, re, shutil, zipfile, subprocess
@@ -148,12 +201,13 @@ jobs:
                   os.makedirs(tdir, exist_ok=True)
                   subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--dir", tdir, "--clobber"], check=False)
                   if try_find_apk(tdir):
+                      print("Found Original APK in release tag:", tag)
                       found = True
                       break
                   shutil.rmtree(tdir, ignore_errors=True)
           EOF
 
-      - name: Compile Pure Unpin DEX, BuiltIn HTK DEX & Patch Original APK with Smali
+      - name: Compile Pure Unpin DEX, BuiltIn HTK DEX & Patch Original APK
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -165,7 +219,7 @@ jobs:
 
           keytool -genkey -v -keystore /tmp/xray.jks -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=ADXRayV8, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
+            -dname "CN=ADXRayV9, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
 
           if [ -f "/tmp/original_base.apk" ]; then
             export ADXRAY_EXTRACTED_JSON="/tmp/final_out/Original_APK_Extracted_APIs.json"
@@ -202,9 +256,7 @@ jobs:
               "/tmp/htk_b/dex/classes.dex" \
               "/tmp/final_out" \
               "$BT" \
-              "/tmp/xray.jks" \
-              "/tmp/baksmali.jar" \
-              "/tmp/smali.jar"
+              "/tmp/xray.jks"
           fi
 
           rm -f /tmp/final_out/*.idsig
