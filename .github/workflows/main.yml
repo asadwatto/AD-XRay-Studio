@@ -1,4 +1,4 @@
-name: Build AD X-Ray Studio V4 (Zero-Crash + Chrome/Firefox DevTools Dock)
+name: Build Inspect Mode Android V5 (Chrome DevTools + Eruda + Injected App)
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   actions: write
 
 jobs:
-  build-xray-v4:
+  build-inspect-v5:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cleanup Old Artifacts & Auto-Extract V4 DevTools Bundle ZIP
+      - name: Cleanup Old Artifacts & Auto-Extract Highest Version V5 Bundle ZIP
         run: |
           python3 - << 'EOF'
           import os, re, glob, json, zipfile, urllib.request
@@ -49,15 +49,15 @@ jobs:
               try:
                   with zipfile.ZipFile(zp, "r") as zf:
                       if any("inspector_src/com/ad/xray/AdInspectorEngine.java" in n for n in zf.namelist()):
-                          print("Extracting newest X-Ray Bundle ZIP:", zp)
+                          print("Extracting newest V5 Inspect Mode Bundle ZIP:", zp)
                           zf.extractall(".")
                           break
               except Exception as e:
                   print("Skip zip:", zp, e)
 
           for req_path in (
-              "admin_app_src/AndroidManifest.xml",
-              "vault_app_src/AndroidManifest.xml",
+              "configs/ad_chrome_devtools.html",
+              "inspect_app_src/AndroidManifest.xml",
               "inspector_src/com/ad/xray/AdInspectorEngine.java",
           ):
               if not os.path.exists(req_path):
@@ -104,6 +104,7 @@ jobs:
               ignore_names = {
                   "ad_xray_admin.apk",
                   "ad_vault.apk",
+                  "inspect_mode_android.apk",
                   "original_app_xray_direct_signed.apk",
                   "original_app_xray_cloned_signed.apk",
               }
@@ -146,19 +147,19 @@ jobs:
               print("READY Original APK ->", out_base, os.path.getsize(out_base), "bytes")
           EOF
 
-      - name: Compile V4 DevTools DEX, Admin, Vault & Inject Original APK
+      - name: Build Inspect_Mode_Android.apk, Admin, Vault & Inject Chrome DevTools V5
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ADAI_ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
           BT=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
 
-          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/ins_b
-          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/ins_b/cls /tmp/ins_b/dex
+          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/imb_b /tmp/ins_b
+          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/imb_b/cls /tmp/imb_b/dex /tmp/ins_b/cls /tmp/ins_b/dex
 
           keytool -genkey -v -keystore /tmp/xray.jks -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=ADXRay, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
+            -dname "CN=InspectMode, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
 
           if [ -f "/tmp/original_base.apk" ]; then
             export ADXRAY_EXTRACTED_JSON="/tmp/final_out/Original_APK_Extracted_APIs.json"
@@ -167,6 +168,14 @@ jobs:
               "$ADXRAY_EXTRACTED_JSON" \
               "vault_app_src/assets/extracted_report.js"
           fi
+
+          "$BT/aapt2" compile --dir inspect_app_src/res -o /tmp/imb_b/res.zip
+          "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest inspect_app_src/AndroidManifest.xml /tmp/imb_b/res.zip -o /tmp/imb_b/unaligned.apk
+          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/imb_b/cls inspect_app_src/src/com/asad/inspectmode/android/MainActivity.java
+          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/imb_b/dex /tmp/imb_b/cls/com/asad/inspectmode/android/*.class
+          (cd /tmp/imb_b/dex && zip -0 /tmp/imb_b/unaligned.apk classes.dex)
+          "$BT/zipalign" -f -p 4 /tmp/imb_b/unaligned.apk /tmp/imb_b/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/Inspect_Mode_Android.apk /tmp/imb_b/aligned.apk
 
           "$BT/aapt2" compile --dir admin_app_src/res -o /tmp/adm_b/res.zip
           "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest admin_app_src/AndroidManifest.xml -A admin_app_src/assets /tmp/adm_b/res.zip -o /tmp/adm_b/unaligned.apk
@@ -199,18 +208,19 @@ jobs:
 
           rm -f /tmp/final_out/*.idsig
 
-      - name: Publish Clean Signed APKs Directly to GitHub Release (xray-latest)
+      - name: Publish All V5 APKs Directly to GitHub Release (xray-latest)
         run: |
           set -e
           TAG="xray-latest"
           gh release delete "$TAG" --repo "$REPO" --yes 2>/dev/null || true
           git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && git push origin ":refs/tags/$TAG" 2>/dev/null || true
 
-          NOTES="### AD X-Ray Studio V4 — Zero-Crash + Chrome/Firefox DevTools Bottom Dock
-          - **Side-by-Side Clone**: \`Original_App_XRay_Cloned_Signed.apk\` (Install & open \`🛠 DevTools\`)
-          - **Direct Original Package**: \`Original_App_XRay_Direct_Signed.apk\`
-          - **Remote Admin Panel**: \`AD_XRay_Admin.apk\` & \`AD_XRay_Admin.html\` (Pass: \`Asad1234@\`)
-          - **Research & Extracted APIs Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
+          NOTES="### Inspect Mode Android V5 — Chrome DevTools + Eruda Suite
+          - **Standalone Chrome Inspect Browser**: \`Inspect_Mode_Android.apk\`
+          - **Injected Original App (Clone)**: \`Original_App_XRay_Cloned_Signed.apk\`
+          - **Injected Original App (Direct)**: \`Original_App_XRay_Direct_Signed.apk\`
+          - **Structured Chrome Admin Panel**: \`AD_XRay_Admin.apk\` & \`AD_XRay_Admin.html\` (Pass: \`Asad1234@\`)
+          - **Clean API & GraphQL Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
 
-          gh release create "$TAG" --repo "$REPO" --title "AD X-Ray Studio V4 — Chrome/Firefox DevTools (Build #${RUN_NO})" --notes "$NOTES"
+          gh release create "$TAG" --repo "$REPO" --title "Inspect Mode Android V5 — Chrome DevTools Suite (Build #${RUN_NO})" --notes "$NOTES"
           gh release upload "$TAG" /tmp/final_out/* --repo "$REPO" --clobber
