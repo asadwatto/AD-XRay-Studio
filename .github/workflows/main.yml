@@ -1,4 +1,4 @@
-name: Build AD X-Ray Studio V3 (Admin + AD Vault + Original APK Auto-Injector)
+name: Build AD X-Ray Studio V3 (Direct Release — No Artifact Quota Error)
 
 on:
   push:
@@ -21,10 +21,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Auto-Extract Highest Version AD X-Ray Bundle ZIP
+      - name: Cleanup Old Repo Artifacts & Extract X-Ray Bundle ZIP
         run: |
           python3 - << 'EOF'
-          import os, re, glob, zipfile
+          import os, re, glob, json, zipfile, urllib.request
+
+          # Free old Actions artifacts in this repo if any exist
+          tok = os.environ.get("GH_TOKEN", "")
+          repo = os.environ.get("REPO", "")
+          hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
+          try:
+              req = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/artifacts?per_page=100", headers=hdrs)
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  for a in json.loads(r.read().decode("utf-8", "replace")).get("artifacts", []):
+                      aid = a.get("id")
+                      if aid:
+                          dreq = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/artifacts/{aid}", headers=hdrs, method="DELETE")
+                          try: urllib.request.urlopen(dreq, timeout=10)
+                          except Exception: pass
+          except Exception:
+              pass
 
           def ver_key(fn):
               m = re.search(r'[vV](\d+)', fn)
@@ -46,7 +62,7 @@ jobs:
               "inspector_src/com/ad/xray/AdInspectorEngine.java",
           ):
               if not os.path.exists(req_path):
-                  raise SystemExit(f"ERROR: Missing {req_path}! Upload AD_XRay_V3_SINGLE_UPLOAD_BUNDLE.zip to repo root.")
+                  raise SystemExit(f"ERROR: Missing {req_path}!")
           EOF
 
       - uses: actions/setup-java@v4
@@ -60,7 +76,7 @@ jobs:
             || python3 -m pip install --quiet Pillow 2>/dev/null \
             || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
 
-      - name: Find Original APK in Repo or GitHub Releases (Full APK or Split Parts)
+      - name: Find Original APK in Repo or GitHub Releases
         run: |
           python3 - << 'EOF'
           import os, re, shutil, zipfile, subprocess
@@ -79,7 +95,6 @@ jobs:
                   key=lambda x: [int(c) if c.isdigit() else c.lower() for c in re.split(r'(\d+)', os.path.basename(x))]
               )
               if len(parts) >= 2:
-                  print("Joining split APK parts:", [os.path.basename(x) for x in parts])
                   with open(out_base, "wb") as out_f:
                       for p in parts:
                           with open(p, "rb") as pf:
@@ -105,7 +120,6 @@ jobs:
                   reverse=True,
               )
               if apks and zipfile.is_zipfile(apks[0]):
-                  print("Found Original APK:", os.path.basename(apks[0]), os.path.getsize(apks[0]), "bytes")
                   shutil.copy2(apks[0], out_base)
                   return True
               return False
@@ -120,7 +134,6 @@ jobs:
                   ).splitlines()
               except Exception:
                   tags = []
-              print("Available Release Tags:", tags)
               for tag in [t.strip() for t in tags if t.strip() and t.strip() != "xray-latest"]:
                   tdir = os.path.join(in_dir, tag)
                   os.makedirs(tdir, exist_ok=True)
@@ -133,7 +146,7 @@ jobs:
           if found:
               print("READY Original APK ->", out_base, os.path.getsize(out_base), "bytes")
           else:
-              print("INFO: Abhi Releases mein Original APK upload nahi hui; AD_XRay_Admin.apk aur AD_Vault.apk build honge.")
+              print("INFO: Abhi Releases mein Original APK upload nahi hui; Admin aur Vault build honge.")
           EOF
 
       - name: Compile AD_XRay_Admin.apk, AD_Vault.apk & Inject Original APK
@@ -203,14 +216,9 @@ jobs:
               "/tmp/xray.jks"
           fi
 
-      - name: Upload All Built APKs as GitHub Actions Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: AD-XRay-Suite-V3-APKs
-          path: /tmp/final_out/*
-
-      - name: Publish Signed APKs to GitHub Release (xray-latest)
+      - name: Publish Signed APKs Directly to GitHub Release (xray-latest)
         run: |
+          set -e
           TAG="xray-latest"
           gh release delete "$TAG" --repo "$REPO" --yes 2>/dev/null || true
           git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && git push origin ":refs/tags/$TAG" 2>/dev/null || true
@@ -226,5 +234,5 @@ jobs:
           - Apni **Original \`.apk\`** ko inject karne ke liye **Releases -> Create a new release** mein tag \`original\` rakh kar apni \`.apk\` upload karein — upload hote hi workflow khud chalega aur injected APK yahan de dega!"
           fi
 
-          gh release create "$TAG" --repo "$REPO" --title "AD X-Ray Studio V3 (Build #${RUN_NO})" --notes "$NOTES" || true
-          gh release upload "$TAG" /tmp/final_out/* --repo "$REPO" --clobber || true
+          gh release create "$TAG" --repo "$REPO" --title "AD X-Ray Studio V3 (Build #${RUN_NO})" --notes "$NOTES"
+          gh release upload "$TAG" /tmp/final_out/* --repo "$REPO" --clobber
