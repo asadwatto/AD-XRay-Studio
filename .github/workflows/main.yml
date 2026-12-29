@@ -1,4 +1,4 @@
-name: Build Inspect Mode Android V5 (Chrome DevTools + Eruda + Injected App)
+name: Build AD Studio V6 Complete Suite (App .HAR Saver + 3D OLED APK + Windows PC .EXE + .BAT)
 
 on:
   push:
@@ -12,20 +12,18 @@ permissions:
   actions: write
 
 jobs:
-  build-inspect-v5:
+  prepare-v6-release:
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      REPO: ${{ github.repository }}
-      RUN_NO: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Cleanup Old Artifacts & Auto-Extract Highest Version V5 Bundle ZIP
+      - name: Cleanup Old Artifacts & Create Fresh xray-latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_NO: ${{ github.run_number }}
         run: |
+          set -e
           python3 - << 'EOF'
-          import os, re, glob, json, zipfile, urllib.request
-
+          import json, os, urllib.request
           tok = os.environ.get("GH_TOKEN", "")
           repo = os.environ.get("REPO", "")
           hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
@@ -40,28 +38,48 @@ jobs:
                           except Exception: pass
           except Exception:
               pass
+          EOF
 
+          TAG="xray-latest"
+          gh release delete "$TAG" --repo "$REPO" --yes 2>/dev/null || true
+          git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && git push origin ":refs/tags/$TAG" 2>/dev/null || true
+
+          NOTES="### AD Studio V6 — 3D Pure-OLED Suite (App .HAR Exporter + APK + Windows .EXE + Local Chrome .BAT)
+          - **Injected Application (Clone & Direct)**: \`Original_App_XRay_Cloned_Signed.apk\` & \`Original_App_XRay_Direct_Signed.apk\` (White browser app removed! Includes in-app **💾 Save .HAR** & Auto-Mail STOPPED)
+          - **3D Pure-OLED Mobile App**: \`AD_Studio_V6_App.apk\`
+          - **Windows Standalone Desktop EXE**: \`AD_Studio_PC.exe\`
+          - **Local Chrome .BAT Web App**: \`AD_Studio_V6_LOCAL_CHROME_BAT.zip\` (\`http://127.0.0.1:55110/studio\`)
+          - **API & GraphQL Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
+
+          gh release create "$TAG" --repo "$REPO" --title "AD Studio V6 — 3D OLED HAR Suite (Build #${RUN_NO})" --notes "$NOTES"
+
+  build-android-v6:
+    needs: [prepare-v6-release]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Auto-Extract Highest Version V6 Bundle ZIP
+        run: |
+          python3 - << 'EOF'
+          import os, re, glob, zipfile
           def ver_key(fn):
               m = re.search(r'[vV](\d+)', fn)
               return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
-
           for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
               try:
                   with zipfile.ZipFile(zp, "r") as zf:
                       if any("inspector_src/com/ad/xray/AdInspectorEngine.java" in n for n in zf.namelist()):
-                          print("Extracting newest V5 Inspect Mode Bundle ZIP:", zp)
+                          print("Extracting V6 Bundle:", zp)
                           zf.extractall(".")
                           break
-              except Exception as e:
-                  print("Skip zip:", zp, e)
-
-          for req_path in (
-              "configs/ad_chrome_devtools.html",
-              "inspect_app_src/AndroidManifest.xml",
-              "inspector_src/com/ad/xray/AdInspectorEngine.java",
-          ):
-              if not os.path.exists(req_path):
-                  raise SystemExit(f"ERROR: Missing {req_path}!")
+              except Exception:
+                  pass
+          if not os.path.exists("inspector_src/com/ad/xray/AdInspectorEngine.java"):
+              raise SystemExit("ERROR: Upload AD_Studio_V6_SINGLE_UPLOAD_BUNDLE.zip to repo root!")
           EOF
 
       - uses: actions/setup-java@v4
@@ -69,25 +87,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Pillow Safely
+      - name: Install Pillow
         run: |
           python3 -m pip install --quiet Pillow --break-system-packages 2>/dev/null \
             || python3 -m pip install --quiet Pillow 2>/dev/null \
             || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
 
-      - name: Find Original APK in Repo or GitHub Releases
+      - name: Find Original APK in Repo or Releases
         run: |
           python3 - << 'EOF'
           import os, re, shutil, zipfile, subprocess
-
           repo = os.environ["REPO"]
           in_dir = "/tmp/orig_search"
           out_base = "/tmp/original_base.apk"
           os.makedirs(in_dir, exist_ok=True)
 
           def try_find_apk(d):
-              if not os.path.isdir(d):
-                  return False
+              if not os.path.isdir(d): return False
               entries = [os.path.join(d, f) for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
               parts = sorted(
                   [p for p in entries if "part" in os.path.basename(p).lower() and not p.lower().endswith(".zip")],
@@ -96,28 +112,13 @@ jobs:
               if len(parts) >= 2:
                   with open(out_base, "wb") as out_f:
                       for p in parts:
-                          with open(p, "rb") as pf:
-                              shutil.copyfileobj(pf, out_f)
-                  if os.path.getsize(out_base) > 5_000_000 and zipfile.is_zipfile(out_base):
-                      return True
+                          with open(p, "rb") as pf: shutil.copyfileobj(pf, out_f)
+                  if os.path.getsize(out_base) > 5_000_000 and zipfile.is_zipfile(out_base): return True
 
-              ignore_names = {
-                  "ad_xray_admin.apk",
-                  "ad_vault.apk",
-                  "inspect_mode_android.apk",
-                  "original_app_xray_direct_signed.apk",
-                  "original_app_xray_cloned_signed.apk",
-              }
+              ignore = {"ad_xray_admin.apk", "ad_studio_v6_app.apk", "ad_vault.apk", "inspect_mode_android.apk", "original_app_xray_direct_signed.apk", "original_app_xray_cloned_signed.apk"}
               apks = sorted(
-                  [
-                      a for a in entries
-                      if a.lower().endswith(".apk")
-                      and os.path.getsize(a) > 5_000_000
-                      and os.path.basename(a).lower() not in ignore_names
-                      and "part" not in os.path.basename(a).lower()
-                  ],
-                  key=lambda x: os.path.getsize(x),
-                  reverse=True,
+                  [a for a in entries if a.lower().endswith(".apk") and os.path.getsize(a) > 5_000_000 and os.path.basename(a).lower() not in ignore and "part" not in os.path.basename(a).lower()],
+                  key=lambda x: os.path.getsize(x), reverse=True
               )
               if apks and zipfile.is_zipfile(apks[0]):
                   shutil.copy2(apks[0], out_base)
@@ -125,15 +126,8 @@ jobs:
               return False
 
           found = try_find_apk("apk") or try_find_apk(".")
-
           if not found:
-              try:
-                  tags = subprocess.check_output(
-                      ["gh", "release", "list", "--repo", repo, "--limit", "30", "--json", "tagName", "-q", ".[].tagName"],
-                      text=True,
-                  ).splitlines()
-              except Exception:
-                  tags = []
+              tags = subprocess.check_output(["gh", "release", "list", "--repo", repo, "--limit", "30", "--json", "tagName", "-q", ".[].tagName"], text=True).splitlines()
               for tag in [t.strip() for t in tags if t.strip() and t.strip() != "xray-latest"]:
                   tdir = os.path.join(in_dir, tag)
                   os.makedirs(tdir, exist_ok=True)
@@ -142,40 +136,26 @@ jobs:
                       found = True
                       break
                   shutil.rmtree(tdir, ignore_errors=True)
-
-          if found:
-              print("READY Original APK ->", out_base, os.path.getsize(out_base), "bytes")
           EOF
 
-      - name: Build Inspect_Mode_Android.apk, Admin, Vault & Inject Chrome DevTools V5
+      - name: Build Android APKs & Inject Application .HAR Saver
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ADAI_ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
           BT=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
 
-          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/imb_b /tmp/ins_b
-          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/imb_b/cls /tmp/imb_b/dex /tmp/ins_b/cls /tmp/ins_b/dex
+          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/ins_b
+          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/ins_b/cls /tmp/ins_b/dex
 
           keytool -genkey -v -keystore /tmp/xray.jks -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=InspectMode, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
+            -dname "CN=ADStudioV6, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
 
           if [ -f "/tmp/original_base.apk" ]; then
             export ADXRAY_EXTRACTED_JSON="/tmp/final_out/Original_APK_Extracted_APIs.json"
-            python3 scripts/dex_deep_scanner.py \
-              "/tmp/original_base.apk" \
-              "$ADXRAY_EXTRACTED_JSON" \
-              "vault_app_src/assets/extracted_report.js"
+            python3 scripts/dex_deep_scanner.py "/tmp/original_base.apk" "$ADXRAY_EXTRACTED_JSON" "vault_app_src/assets/extracted_report.js"
           fi
-
-          "$BT/aapt2" compile --dir inspect_app_src/res -o /tmp/imb_b/res.zip
-          "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest inspect_app_src/AndroidManifest.xml /tmp/imb_b/res.zip -o /tmp/imb_b/unaligned.apk
-          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/imb_b/cls inspect_app_src/src/com/asad/inspectmode/android/MainActivity.java
-          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/imb_b/dex /tmp/imb_b/cls/com/asad/inspectmode/android/*.class
-          (cd /tmp/imb_b/dex && zip -0 /tmp/imb_b/unaligned.apk classes.dex)
-          "$BT/zipalign" -f -p 4 /tmp/imb_b/unaligned.apk /tmp/imb_b/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/Inspect_Mode_Android.apk /tmp/imb_b/aligned.apk
 
           "$BT/aapt2" compile --dir admin_app_src/res -o /tmp/adm_b/res.zip
           "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest admin_app_src/AndroidManifest.xml -A admin_app_src/assets /tmp/adm_b/res.zip -o /tmp/adm_b/unaligned.apk
@@ -183,8 +163,8 @@ jobs:
           "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/adm_b/dex /tmp/adm_b/cls/com/asad/xray/admin/*.class
           (cd /tmp/adm_b/dex && zip -0 /tmp/adm_b/unaligned.apk classes.dex)
           "$BT/zipalign" -f -p 4 /tmp/adm_b/unaligned.apk /tmp/adm_b/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_XRay_Admin.apk /tmp/adm_b/aligned.apk
-          cp Admin_Panel/AD_XRay_Admin.html /tmp/final_out/AD_XRay_Admin.html
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_Studio_V6_App.apk /tmp/adm_b/aligned.apk
+          cp Admin_Panel/AD_Studio_3D_Web_And_Admin.html /tmp/final_out/AD_Studio_3D_Web_And_Admin.html
 
           "$BT/aapt2" compile --dir vault_app_src/res -o /tmp/vlt_b/res.zip
           "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest vault_app_src/AndroidManifest.xml -A vault_app_src/assets /tmp/vlt_b/res.zip -o /tmp/vlt_b/unaligned.apk
@@ -197,30 +177,76 @@ jobs:
           javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/ins_b/cls inspector_src/com/ad/xray/*.java
           "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/ins_b/dex /tmp/ins_b/cls/com/ad/xray/*.class
 
-          if [ -f "/tmp/original_base.apk" ] && [ -f "scripts/inject_xray_apk.py" ]; then
-            python3 scripts/inject_xray_apk.py \
-              "/tmp/original_base.apk" \
-              "/tmp/ins_b/dex/classes.dex" \
-              "/tmp/final_out" \
-              "$BT" \
-              "/tmp/xray.jks"
+          if [ -f "/tmp/original_base.apk" ]; then
+            python3 scripts/inject_xray_apk.py "/tmp/original_base.apk" "/tmp/ins_b/dex/classes.dex" "/tmp/final_out" "$BT" "/tmp/xray.jks"
           fi
 
           rm -f /tmp/final_out/*.idsig
+          gh release upload "xray-latest" /tmp/final_out/* --repo "$REPO" --clobber
 
-      - name: Publish All V5 APKs Directly to GitHub Release (xray-latest)
+  build-windows-exe-v6:
+    needs: [prepare-v6-release]
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Compile Windows AD_Studio_PC.exe & Local Chrome .BAT Package
+        shell: python
         run: |
-          set -e
-          TAG="xray-latest"
-          gh release delete "$TAG" --repo "$REPO" --yes 2>/dev/null || true
-          git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && git push origin ":refs/tags/$TAG" 2>/dev/null || true
+          import os, re, sys, time, glob, zipfile, subprocess
 
-          NOTES="### Inspect Mode Android V5 — Chrome DevTools + Eruda Suite
-          - **Standalone Chrome Inspect Browser**: \`Inspect_Mode_Android.apk\`
-          - **Injected Original App (Clone)**: \`Original_App_XRay_Cloned_Signed.apk\`
-          - **Injected Original App (Direct)**: \`Original_App_XRay_Direct_Signed.apk\`
-          - **Structured Chrome Admin Panel**: \`AD_XRay_Admin.apk\` & \`AD_XRay_Admin.html\` (Pass: \`Asad1234@\`)
-          - **Clean API & GraphQL Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
+          def ver_key(fn):
+              m = re.search(r'[vV](\d+)', fn)
+              return (int(m.group(1)) if m else 0, os.path.getmtime(fn))
 
-          gh release create "$TAG" --repo "$REPO" --title "Inspect Mode Android V5 — Chrome DevTools Suite (Build #${RUN_NO})" --notes "$NOTES"
-          gh release upload "$TAG" /tmp/final_out/* --repo "$REPO" --clobber
+          for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
+              try:
+                  with zipfile.ZipFile(zp, "r") as zf:
+                      if any("pc_studio/ad_studio_pc.py" in n for n in zf.namelist()):
+                          zf.extractall(".")
+                          break
+              except Exception:
+                  pass
+
+          if not os.path.exists("pc_studio/ad_studio_pc.py"):
+              raise SystemExit("ERROR: pc_studio/ad_studio_pc.py missing!")
+
+          subprocess.run([sys.executable, "-m", "pip", "install", "pywebview", "pyinstaller"], check=True)
+          pc_dir = os.path.abspath("pc_studio")
+
+          cmd = [
+              sys.executable, "-m", "PyInstaller",
+              "--noconfirm", "--onefile", "--windowed",
+              "--name", "AD_Studio_PC",
+              "--icon", "app_icon.ico",
+              "--add-data", "studio_ui.html;.",
+              "ad_studio_pc.py",
+          ]
+          res = subprocess.run(cmd, cwd=pc_dir, capture_output=True, text=True)
+          if res.returncode != 0:
+              print(res.stdout[-3000:], res.stderr[-3000:])
+              raise RuntimeError("PyInstaller failed")
+
+          exe_path = os.path.join(pc_dir, "dist", "AD_Studio_PC.exe")
+          bat_zip = os.path.join(pc_dir, "dist", "AD_Studio_V6_LOCAL_CHROME_BAT.zip")
+          with zipfile.ZipFile(bat_zip, "w", zipfile.ZIP_DEFLATED) as wz:
+              wz.write(exe_path, "AD_Studio_PC.exe")
+              wz.write(os.path.join(pc_dir, "START_AD_STUDIO_CHROME.bat"), "START_AD_STUDIO_CHROME.bat")
+              wz.write(os.path.join(pc_dir, "ad_studio_pc.py"), "ad_studio_pc.py")
+              wz.write(os.path.join(pc_dir, "studio_ui.html"), "studio_ui.html")
+
+          repo = os.environ["REPO"]
+          for fpath in (exe_path, bat_zip):
+              for attempt in range(1, 4):
+                  up = subprocess.run(["gh", "release", "upload", "xray-latest", fpath, "--clobber", "--repo", repo], capture_output=True, text=True)
+                  if up.returncode == 0:
+                      print("Uploaded:", os.path.basename(fpath))
+                      break
+                  time.sleep(3 * attempt)
