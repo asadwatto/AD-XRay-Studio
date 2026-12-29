@@ -1,4 +1,4 @@
-name: Build AD X-Ray Studio V7 (Preserves All Releases History + APK + PC .EXE + .BAT)
+name: Build AD X-Ray V8 (Deep Smali SSL Unpin for HTTP Toolkit + BuiltIn HTK Live)
 
 on:
   push:
@@ -10,14 +10,14 @@ permissions:
   actions: write
 
 jobs:
-  prepare-xray-release:
+  prepare-xray-v8-release:
     runs-on: ubuntu-latest
     outputs:
       release_tag: ${{ steps.prep.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cleanup Actions Artifact Quota Only & Create Permanent V7 Release
+      - name: Cleanup Old Artifact Quota & Create Permanent V8 Release
         id: prep
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -44,52 +44,45 @@ jobs:
               pass
           EOF
 
-          TAG="xray-v7-build-${RUN_NO}"
+          TAG="xray-v8-build-${RUN_NO}"
+          NOTES="### AD X-Ray V8 — Deep Smali SSL Unpinning for HTTP Toolkit (Build #${RUN_NO})
+          - **Pure Clean SSL-Unpinned Clone (For External HTTP Toolkit)**: \`Original_App_Pure_Unpinned_HTTPToolkit_Clone.apk\`
+          - **Pure Clean SSL-Unpinned Direct**: \`Original_App_Pure_Unpinned_HTTPToolkit_Direct.apk\`
+          - **Built-In HTTP Toolkit Live Edition**: \`Original_App_BuiltIn_HTTPToolkit_Live.apk\`
+          - **Admin & Vault V8**: \`AD_XRay_Admin.apk\` & \`AD_Vault.apk\`"
 
-          NOTES="### AD X-Ray Studio V7 — 3D Pure-OLED HAR Suite (Build #${RUN_NO})
-          - **Injected Application (Clone & Direct)**: \`Original_App_XRay_Cloned_Signed.apk\` & \`Original_App_XRay_Direct_Signed.apk\` (In-App **💾 Save .HAR** & Auto-Mail STOPPED)
-          - **3D Pure-OLED Admin & HAR App**: \`AD_XRay_Admin.apk\` & \`AD_XRay_Admin.html\`
-          - **Windows Standalone Desktop EXE**: \`AD_XRay_Studio_PC.exe\`
-          - **Instant Local Chrome .BAT + Direct HTML**: \`AD_XRay_V7_LOCAL_CHROME_BAT.zip\` (\`http://127.0.0.1:55110/xray\`)
-          - **API & GraphQL Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
-
-          gh release create "$TAG" \
-            --repo "$REPO" \
-            --target "$SHA" \
-            --title "AD X-Ray Studio V7 — Build #${RUN_NO}" \
-            --notes "$NOTES"
-
+          gh release create "$TAG" --repo "$REPO" --target "$SHA" --title "AD X-Ray V8 — HTTP Toolkit SSL Unpin Suite (Build #${RUN_NO})" --notes "$NOTES"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
 
-  build-android-xray-v7:
-    needs: [prepare-xray-release]
+  build-android-v8:
+    needs: [prepare-xray-v8-release]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ needs.prepare-xray-release.outputs.release_tag }}
+      RELEASE_TAG: ${{ needs.prepare-xray-v8-release.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Auto-Extract Highest Version AD_XRay Bundle ZIP
+      - name: Auto-Extract Highest Version V8 Bundle ZIP
         run: |
           python3 - << 'EOF'
           import os, re, glob, zipfile
           def ver_key(fn):
-              is_xray = 1 if "ad_xray" in fn.lower() else 0
+              is_v8 = 1 if "v8" in fn.lower() else 0
               m = re.search(r'[vV](\d+)', fn)
-              return (int(m.group(1)) if m else 0, is_xray, os.path.getmtime(fn))
+              return (int(m.group(1)) if m else 0, is_v8, os.path.getmtime(fn))
           for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
               try:
                   with zipfile.ZipFile(zp, "r") as zf:
-                      if any("inspector_src/com/ad/xray/AdInspectorEngine.java" in n for n in zf.namelist()):
-                          print("Extracting AD X-Ray Bundle:", zp)
+                      if any("scripts/smali_ssl_unpinner.py" in n for n in zf.namelist()):
+                          print("Extracting V8 Bundle:", zp)
                           zf.extractall(".")
                           break
               except Exception:
                   pass
-          if not os.path.exists("inspector_src/com/ad/xray/AdInspectorEngine.java"):
-              raise SystemExit("ERROR: Upload AD_XRay_V7_SINGLE_UPLOAD_BUNDLE.zip to repo root!")
+          if not os.path.exists("scripts/smali_ssl_unpinner.py"):
+              raise SystemExit("ERROR: Upload AD_XRay_V8_HTTP_TOOLKIT_UNPIN_BUNDLE.zip to repo root!")
           EOF
 
       - uses: actions/setup-java@v4
@@ -97,11 +90,13 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Pillow
+      - name: Download Baksmali/Smali 2.5.2 & Install Pillow
         run: |
           python3 -m pip install --quiet Pillow --break-system-packages 2>/dev/null \
             || python3 -m pip install --quiet Pillow 2>/dev/null \
             || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+          curl -sL "https://repo1.maven.org/maven2/org/smali/baksmali/2.5.2/baksmali-2.5.2.jar" -o /tmp/baksmali.jar
+          curl -sL "https://repo1.maven.org/maven2/org/smali/smali/2.5.2/smali-2.5.2.jar" -o /tmp/smali.jar
 
       - name: Find Original APK in Repo or Releases History
         run: |
@@ -129,7 +124,10 @@ jobs:
               ignore = {
                   "ad_xray_admin.apk", "ad_studio_v6_app.apk", "ad_vault.apk",
                   "inspect_mode_android.apk", "original_app_xray_direct_signed.apk",
-                  "original_app_xray_cloned_signed.apk"
+                  "original_app_xray_cloned_signed.apk",
+                  "original_app_pure_unpinned_httptoolkit_clone.apk",
+                  "original_app_pure_unpinned_httptoolkit_direct.apk",
+                  "original_app_builtin_httptoolkit_live.apk",
               }
               apks = sorted(
                   [a for a in entries if a.lower().endswith(".apk") and os.path.getsize(a) > 5_000_000 and os.path.basename(a).lower() not in ignore and "part" not in os.path.basename(a).lower()],
@@ -144,31 +142,30 @@ jobs:
           if not found:
               tags = subprocess.check_output(["gh", "release", "list", "--repo", repo, "--limit", "40", "--json", "tagName", "-q", ".[].tagName"], text=True).splitlines()
               clean_tags = [t.strip() for t in tags if t.strip() and t.strip() != cur_tag]
-              prio = sorted(clean_tags, key=lambda t: (0 if ("orig" in t.lower() or "base" in t.lower() or "xray-late" == t.lower()) else 1))
+              prio = sorted(clean_tags, key=lambda t: (0 if ("orig" in t.lower() or "base" in t.lower()) else 1))
               for tag in prio:
                   tdir = os.path.join(in_dir, tag)
                   os.makedirs(tdir, exist_ok=True)
                   subprocess.run(["gh", "release", "download", tag, "--repo", repo, "--dir", tdir, "--clobber"], check=False)
                   if try_find_apk(tdir):
-                      print("Found Original APK in release tag:", tag)
                       found = True
                       break
                   shutil.rmtree(tdir, ignore_errors=True)
           EOF
 
-      - name: Build AD_XRay_Admin.apk, AD_Vault.apk & Inject Application .HAR Saver
+      - name: Compile Pure Unpin DEX, BuiltIn HTK DEX & Patch Original APK with Smali
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ADAI_ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
           BT=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
 
-          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/ins_b
-          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/ins_b/cls /tmp/ins_b/dex
+          rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/pure_b /tmp/htk_b
+          mkdir -p /tmp/final_out /tmp/adm_b/cls /tmp/adm_b/dex /tmp/vlt_b/cls /tmp/vlt_b/dex /tmp/pure_b/cls /tmp/pure_b/dex /tmp/htk_b/cls /tmp/htk_b/dex
 
           keytool -genkey -v -keystore /tmp/xray.jks -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=ADXRayV7, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
+            -dname "CN=ADXRayV8, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
 
           if [ -f "/tmp/original_base.apk" ]; then
             export ADXRAY_EXTRACTED_JSON="/tmp/final_out/Original_APK_Extracted_APIs.json"
@@ -192,83 +189,23 @@ jobs:
           "$BT/zipalign" -f -p 4 /tmp/vlt_b/unaligned.apk /tmp/vlt_b/aligned.apk
           "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_Vault.apk /tmp/vlt_b/aligned.apk
 
-          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/ins_b/cls inspector_src/com/ad/xray/*.java
-          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/ins_b/dex /tmp/ins_b/cls/com/ad/xray/*.class
+          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/pure_b/cls unpin_only_src/com/ad/unpin/*.java
+          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/pure_b/dex /tmp/pure_b/cls/com/ad/unpin/*.class
+
+          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/htk_b/cls httptoolkit_src/com/ad/xray/*.java
+          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/htk_b/dex /tmp/htk_b/cls/com/ad/xray/*.class
 
           if [ -f "/tmp/original_base.apk" ]; then
-            python3 scripts/inject_xray_apk.py "/tmp/original_base.apk" "/tmp/ins_b/dex/classes.dex" "/tmp/final_out" "$BT" "/tmp/xray.jks"
+            python3 scripts/inject_xray_apk.py \
+              "/tmp/original_base.apk" \
+              "/tmp/pure_b/dex/classes.dex" \
+              "/tmp/htk_b/dex/classes.dex" \
+              "/tmp/final_out" \
+              "$BT" \
+              "/tmp/xray.jks" \
+              "/tmp/baksmali.jar" \
+              "/tmp/smali.jar"
           fi
 
           rm -f /tmp/final_out/*.idsig
           gh release upload "$RELEASE_TAG" /tmp/final_out/* --repo "$REPO" --clobber
-
-  build-windows-xray-exe-v7:
-    needs: [prepare-xray-release]
-    runs-on: windows-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ needs.prepare-xray-release.outputs.release_tag }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Compile Windows AD_XRay_Studio_PC.exe & Instant Chrome .BAT Package
-        shell: python
-        run: |
-          import os, re, sys, time, glob, zipfile, subprocess
-
-          def ver_key(fn):
-              is_xray = 1 if "ad_xray" in fn.lower() else 0
-              m = re.search(r'[vV](\d+)', fn)
-              return (int(m.group(1)) if m else 0, is_xray, os.path.getmtime(fn))
-
-          for zp in sorted(glob.glob("*.zip"), key=ver_key, reverse=True):
-              try:
-                  with zipfile.ZipFile(zp, "r") as zf:
-                      if any("pc_xray_studio/ad_xray_pc.py" in n for n in zf.namelist()):
-                          zf.extractall(".")
-                          break
-              except Exception:
-                  pass
-
-          if not os.path.exists("pc_xray_studio/ad_xray_pc.py"):
-              raise SystemExit("ERROR: pc_xray_studio/ad_xray_pc.py missing!")
-
-          subprocess.run([sys.executable, "-m", "pip", "install", "pywebview", "pyinstaller"], check=True)
-          pc_dir = os.path.abspath("pc_xray_studio")
-
-          cmd = [
-              sys.executable, "-m", "PyInstaller",
-              "--noconfirm", "--onefile", "--windowed",
-              "--name", "AD_XRay_Studio_PC",
-              "--icon", "app_icon.ico",
-              "--add-data", "xray_ui.html;.",
-              "ad_xray_pc.py",
-          ]
-          res = subprocess.run(cmd, cwd=pc_dir, capture_output=True, text=True)
-          if res.returncode != 0:
-              print(res.stdout[-3000:], res.stderr[-3000:])
-              raise RuntimeError("PyInstaller failed")
-
-          exe_path = os.path.join(pc_dir, "dist", "AD_XRay_Studio_PC.exe")
-          bat_zip = os.path.join(pc_dir, "dist", "AD_XRay_V7_LOCAL_CHROME_BAT.zip")
-          with zipfile.ZipFile(bat_zip, "w", zipfile.ZIP_DEFLATED) as wz:
-              wz.write(exe_path, "AD_XRay_Studio_PC.exe")
-              wz.write(os.path.join(pc_dir, "START_AD_XRAY_CHROME.bat"), "START_AD_XRAY_CHROME.bat")
-              wz.write(os.path.join(pc_dir, "OPEN_DIRECT_IN_CHROME.html"), "OPEN_DIRECT_IN_CHROME.html")
-              wz.write(os.path.join(pc_dir, "ad_xray_pc.py"), "ad_xray_pc.py")
-              wz.write(os.path.join(pc_dir, "xray_ui.html"), "xray_ui.html")
-
-          repo = os.environ["REPO"]
-          tag = os.environ["RELEASE_TAG"]
-          for fpath in (exe_path, bat_zip):
-              for attempt in range(1, 4):
-                  up = subprocess.run(["gh", "release", "upload", tag, fpath, "--clobber", "--repo", repo], capture_output=True, text=True)
-                  if up.returncode == 0:
-                      print("Uploaded:", os.path.basename(fpath))
-                      break
-                  time.sleep(3 * attempt)
