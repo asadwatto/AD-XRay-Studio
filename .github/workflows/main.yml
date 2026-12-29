@@ -1,4 +1,4 @@
-name: Build AD X-Ray Studio V3 (Direct Release — No Artifact Quota Error)
+name: Build AD X-Ray Studio V4 (Zero-Crash + Chrome/Firefox DevTools Dock)
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   actions: write
 
 jobs:
-  build-xray-v3:
+  build-xray-v4:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -21,12 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cleanup Old Repo Artifacts & Extract X-Ray Bundle ZIP
+      - name: Cleanup Old Artifacts & Auto-Extract V4 DevTools Bundle ZIP
         run: |
           python3 - << 'EOF'
           import os, re, glob, json, zipfile, urllib.request
 
-          # Free old Actions artifacts in this repo if any exist
           tok = os.environ.get("GH_TOKEN", "")
           repo = os.environ.get("REPO", "")
           hdrs = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
@@ -145,15 +144,13 @@ jobs:
 
           if found:
               print("READY Original APK ->", out_base, os.path.getsize(out_base), "bytes")
-          else:
-              print("INFO: Abhi Releases mein Original APK upload nahi hui; Admin aur Vault build honge.")
           EOF
 
-      - name: Compile AD_XRay_Admin.apk, AD_Vault.apk & Inject Original APK
+      - name: Compile V4 DevTools DEX, Admin, Vault & Inject Original APK
         run: |
           set -e
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          export ADAI_ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
           BT=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
 
           rm -rf /tmp/final_out /tmp/adm_b /tmp/vlt_b /tmp/ins_b
@@ -164,48 +161,32 @@ jobs:
             -dname "CN=ADXRay, OU=Mobile, O=AsadMods, L=PK, S=PK, C=PK"
 
           if [ -f "/tmp/original_base.apk" ]; then
+            export ADXRAY_EXTRACTED_JSON="/tmp/final_out/Original_APK_Extracted_APIs.json"
             python3 scripts/dex_deep_scanner.py \
               "/tmp/original_base.apk" \
-              "/tmp/final_out/Original_APK_Extracted_APIs.json" \
+              "$ADXRAY_EXTRACTED_JSON" \
               "vault_app_src/assets/extracted_report.js"
           fi
 
-          # 1. Build Signed AD_XRay_Admin.apk
           "$BT/aapt2" compile --dir admin_app_src/res -o /tmp/adm_b/res.zip
-          "$BT/aapt2" link -I "$ANDROID_JAR" \
-            --manifest admin_app_src/AndroidManifest.xml \
-            -A admin_app_src/assets \
-            /tmp/adm_b/res.zip \
-            -o /tmp/adm_b/unaligned.apk
-          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
-            -d /tmp/adm_b/cls admin_app_src/src/com/asad/xray/admin/MainActivity.java
-          "$BT/d8" --lib "$ANDROID_JAR" --min-api 21 --output /tmp/adm_b/dex /tmp/adm_b/cls/com/asad/xray/admin/*.class
+          "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest admin_app_src/AndroidManifest.xml -A admin_app_src/assets /tmp/adm_b/res.zip -o /tmp/adm_b/unaligned.apk
+          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/adm_b/cls admin_app_src/src/com/asad/xray/admin/MainActivity.java
+          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/adm_b/dex /tmp/adm_b/cls/com/asad/xray/admin/*.class
           (cd /tmp/adm_b/dex && zip -0 /tmp/adm_b/unaligned.apk classes.dex)
           "$BT/zipalign" -f -p 4 /tmp/adm_b/unaligned.apk /tmp/adm_b/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android \
-            --out /tmp/final_out/AD_XRay_Admin.apk /tmp/adm_b/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_XRay_Admin.apk /tmp/adm_b/aligned.apk
           cp Admin_Panel/AD_XRay_Admin.html /tmp/final_out/AD_XRay_Admin.html
 
-          # 2. Build Signed AD_Vault.apk
           "$BT/aapt2" compile --dir vault_app_src/res -o /tmp/vlt_b/res.zip
-          "$BT/aapt2" link -I "$ANDROID_JAR" \
-            --manifest vault_app_src/AndroidManifest.xml \
-            -A vault_app_src/assets \
-            /tmp/vlt_b/res.zip \
-            -o /tmp/vlt_b/unaligned.apk
-          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
-            -d /tmp/vlt_b/cls vault_app_src/src/com/asad/xray/vault/MainActivity.java
-          "$BT/d8" --lib "$ANDROID_JAR" --min-api 21 --output /tmp/vlt_b/dex /tmp/vlt_b/cls/com/asad/xray/vault/*.class
+          "$BT/aapt2" link -I "$ADAI_ANDROID_JAR" --manifest vault_app_src/AndroidManifest.xml -A vault_app_src/assets /tmp/vlt_b/res.zip -o /tmp/vlt_b/unaligned.apk
+          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/vlt_b/cls vault_app_src/src/com/asad/xray/vault/MainActivity.java
+          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/vlt_b/dex /tmp/vlt_b/cls/com/asad/xray/vault/*.class
           (cd /tmp/vlt_b/dex && zip -0 /tmp/vlt_b/unaligned.apk classes.dex)
           "$BT/zipalign" -f -p 4 /tmp/vlt_b/unaligned.apk /tmp/vlt_b/aligned.apk
-          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android \
-            --out /tmp/final_out/AD_Vault.apk /tmp/vlt_b/aligned.apk
+          "$BT/apksigner" sign --ks /tmp/xray.jks --ks-pass pass:android --key-pass pass:android --out /tmp/final_out/AD_Vault.apk /tmp/vlt_b/aligned.apk
 
-          # 3. Compile Injectable X-Ray DEX & Inject into Original APK (if uploaded)
-          javac -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" \
-            -d /tmp/ins_b/cls inspector_src/com/ad/xray/*.java
-          "$BT/d8" --lib "$ANDROID_JAR" --min-api 21 --output /tmp/ins_b/dex /tmp/ins_b/cls/com/ad/xray/*.class
-          cp /tmp/ins_b/dex/classes.dex /tmp/final_out/AD_XRay_Injectable_classes.dex
+          javac -source 1.8 -target 1.8 -bootclasspath "$ADAI_ANDROID_JAR" -classpath "$ADAI_ANDROID_JAR" -d /tmp/ins_b/cls inspector_src/com/ad/xray/*.java
+          "$BT/d8" --lib "$ADAI_ANDROID_JAR" --min-api 21 --output /tmp/ins_b/dex /tmp/ins_b/cls/com/ad/xray/*.class
 
           if [ -f "/tmp/original_base.apk" ] && [ -f "scripts/inject_xray_apk.py" ]; then
             python3 scripts/inject_xray_apk.py \
@@ -216,23 +197,20 @@ jobs:
               "/tmp/xray.jks"
           fi
 
-      - name: Publish Signed APKs Directly to GitHub Release (xray-latest)
+          rm -f /tmp/final_out/*.idsig
+
+      - name: Publish Clean Signed APKs Directly to GitHub Release (xray-latest)
         run: |
           set -e
           TAG="xray-latest"
           gh release delete "$TAG" --repo "$REPO" --yes 2>/dev/null || true
           git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1 && git push origin ":refs/tags/$TAG" 2>/dev/null || true
 
-          if [ -f "/tmp/final_out/Original_App_XRay_Direct_Signed.apk" ]; then
-            NOTES="### AD X-Ray Studio V3 — Complete Injected Release
-          - **Original App (Direct Injected)**: \`Original_App_XRay_Direct_Signed.apk\`
-          - **Original App (Side-by-Side Clone)**: \`Original_App_XRay_Cloned_Signed.apk\`
+          NOTES="### AD X-Ray Studio V4 — Zero-Crash + Chrome/Firefox DevTools Bottom Dock
+          - **Side-by-Side Clone**: \`Original_App_XRay_Cloned_Signed.apk\` (Install & open \`🛠 DevTools\`)
+          - **Direct Original Package**: \`Original_App_XRay_Direct_Signed.apk\`
           - **Remote Admin Panel**: \`AD_XRay_Admin.apk\` & \`AD_XRay_Admin.html\` (Pass: \`Asad1234@\`)
           - **Research & Extracted APIs Vault**: \`AD_Vault.apk\` + \`Original_APK_Extracted_APIs.json\`"
-          else
-            NOTES="### AD_XRay_Admin.apk & AD_Vault.apk Ready!
-          - Apni **Original \`.apk\`** ko inject karne ke liye **Releases -> Create a new release** mein tag \`original\` rakh kar apni \`.apk\` upload karein — upload hote hi workflow khud chalega aur injected APK yahan de dega!"
-          fi
 
-          gh release create "$TAG" --repo "$REPO" --title "AD X-Ray Studio V3 (Build #${RUN_NO})" --notes "$NOTES"
+          gh release create "$TAG" --repo "$REPO" --title "AD X-Ray Studio V4 — Chrome/Firefox DevTools (Build #${RUN_NO})" --notes "$NOTES"
           gh release upload "$TAG" /tmp/final_out/* --repo "$REPO" --clobber
